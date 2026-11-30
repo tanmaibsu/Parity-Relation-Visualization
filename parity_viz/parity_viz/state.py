@@ -9,21 +9,21 @@ import time
 import reflex as rx
 
 from .constants import (
-    CHECKSUM,
     COLS,
+    CONFIGS,
     DEFAULT_BITSTRING,
     DEFAULT_CHECKSUM_INPUT,
     DEFAULT_CHECKSUM_RELATIONS,
+    DEFAULT_CONFIG_NAME,
     DEFAULT_REL_INPUT,
     DEFAULT_RELATIONS,
-    INDEX,
-    ORIENTATION,
     ROWS,
 )
 from .logic import (
     apply_relation_xor,
     bits_to_grid_80,
     build_default_grid,
+    build_grid_from,
     build_reverse_map,
     find_checksum_relations_for_cell,
     find_parity_relations_for_cell,
@@ -52,6 +52,12 @@ class AppState(rx.State):
     relations: dict[str, list[str]] = _DEFAULT_NORM_REL
     checksum_relations: dict[str, list[str]] = _DEFAULT_NORM_CS
     grid: list[list[int]] = _DEFAULT_GRID
+
+    # Active config + its role-cell sets (threaded through for coloring)
+    config_name: str = DEFAULT_CONFIG_NAME
+    checksum_cells: list[str] = CONFIGS[DEFAULT_CONFIG_NAME]["checksum_cells"]
+    index_cells: list[str] = CONFIGS[DEFAULT_CONFIG_NAME]["index_cells"]
+    orientation_cells: list[str] = CONFIGS[DEFAULT_CONFIG_NAME]["orientation_cells"]
 
     # Thresholds
     threshold_parity: int = 2
@@ -87,6 +93,7 @@ class AppState(rx.State):
     collapsed_inspector: bool = False
     collapsed_thresholds: bool = False
     collapsed_load_inputs: bool = False
+    collapsed_tanner: bool = True
 
     # Shortcuts modal
     show_shortcuts: bool = False
@@ -371,6 +378,178 @@ class AppState(rx.State):
         data = self.cell_render_data
         return [data[i * COLS : (i + 1) * COLS] for i in range(ROWS)]
 
+    @rx.var(cache=True)
+    def tanner_graph_data(self) -> dict:
+        """Precompute bipartite Tanner-graph node/edge geometry + styling.
+
+        Check nodes (parity + checksum) in a left column, variable nodes
+        (data bits) in a right column, edges connecting each check to the
+        bits it covers. All edges faint by default; the selected node's
+        edges and neighbors are highlighted (reuses selected_parity /
+        selected_cell). Everything is precomputed here to work around
+        rx.foreach limitations (same pattern as cell_render_data).
+        """
+        parity_color = "#60a5fa"
+        checksum_color = "#fde047"
+        index_color = "#ef4444"
+        orientation_color = "#d946ef"
+        var_color = "#22c55e"
+
+        checksum_set = set(self.checksum_cells)
+        index_set = set(self.index_cells)
+        orientation_set = set(self.orientation_cells)
+
+        def var_role_color(vid: str) -> str:
+            # Match grid role coloring so checksum bits (and index/orientation)
+            # are recognizable when they appear as parity inputs.
+            if vid in checksum_set:
+                return checksum_color
+            if vid in index_set:
+                return index_color
+            if vid in orientation_set:
+                return orientation_color
+            return var_color
+
+        # Layout constants (SVG user units)
+        spacing = 22
+        pad_top = 20
+        left_x = 60
+        right_x = 300
+        radius = 7
+        width = 360
+
+        merged = {**self.relations, **self.checksum_relations}
+
+        # Check nodes: parity first, then checksum (stable, sorted)
+        check_ids: list[tuple[str, str, str]] = []  # (id, kind, color)
+        for cid in sorted(self.relations.keys()):
+            check_ids.append((cid, "parity", parity_color))
+        for cid in sorted(self.checksum_relations.keys()):
+            check_ids.append((cid, "checksum", checksum_color))
+
+        # Variable nodes: union of all referenced input cells, sorted (r, c)
+        var_id_set: set[str] = set()
+        for inputs in merged.values():
+            for vid in inputs:
+                var_id_set.add(vid)
+        var_ids = sorted(var_id_set, key=parse_id)
+
+        # Determine active (highlighted) checks and variables
+        active_checks: set[str] = set()
+        active_vars: set[str] = set()
+        if self.selected_parity:
+            active_checks = {self.selected_parity}
+            active_vars = set(merged.get(self.selected_parity, []))
+        elif self.selected_cell:
+            active_vars = {self.selected_cell}
+            active_checks = set(
+                find_parity_relations_for_cell(self.selected_cell, self.relations)
+            ) | set(
+                find_checksum_relations_for_cell(
+                    self.selected_cell, self.checksum_relations
+                )
+            )
+        has_selection = bool(self.selected_parity or self.selected_cell)
+
+        # Position lookups
+        check_pos: dict[str, tuple[float, str, str]] = {}
+        check_nodes: list[dict] = []
+        for i, (cid, kind, color) in enumerate(check_ids):
+            y = pad_top + i * spacing
+            is_active = cid in active_checks
+            check_pos[cid] = (y, kind, color)
+            check_nodes.append(
+                {
+                    "id": cid,
+                    "x": left_x,
+                    "y": y,
+                    "kind": kind,
+                    "color": color,
+                    "is_active": is_active,
+                    "opacity": 1.0 if (is_active or not has_selection) else 0.25,
+                    "stroke": "#111827" if is_active else "transparent",
+                    "stroke_width": 2 if is_active else 0,
+                    "label_x": left_x - radius - 5,
+                }
+            )
+
+        var_pos: dict[str, float] = {}
+        var_nodes: list[dict] = []
+        for i, vid in enumerate(var_ids):
+            y = pad_top + i * spacing
+            r, c = parse_id(vid)
+            is_active = vid in active_vars
+            var_pos[vid] = y
+            var_nodes.append(
+                {
+                    "id": vid,
+                    "r": r,
+                    "c": c,
+                    "x": right_x,
+                    "y": y,
+                    "value_str": str(self.grid[r][c]) if 0 <= r < ROWS and 0 <= c < COLS else "",
+                    "color": var_role_color(vid),
+                    "is_active": is_active,
+                    "opacity": 1.0 if (is_active or not has_selection) else 0.25,
+                    "stroke": "#111827" if is_active else "transparent",
+                    "stroke_width": 2 if is_active else 0,
+                    "label_x": right_x + radius + 5,
+                }
+            )
+
+        # Edges (highlighted only when both endpoints are active)
+        edges: list[dict] = []
+        for cid, kind, color in check_ids:
+            y_check, _kind, edge_color = check_pos[cid]
+            for vid in merged.get(cid, []):
+                if vid not in var_pos:
+                    continue
+                y_var = var_pos[vid]
+                edge_active = cid in active_checks and vid in active_vars
+                edges.append(
+                    {
+                        "x1": left_x,
+                        "y1": y_check,
+                        "x2": right_x,
+                        "y2": y_var,
+                        "stroke": edge_color,
+                        "stroke_width": 1.6 if edge_active else 0.6,
+                        "opacity": 0.85 if edge_active else 0.1,
+                    }
+                )
+
+        n_rows = max(len(check_nodes), len(var_nodes), 1)
+        height = pad_top * 2 + (n_rows - 1) * spacing
+        return {
+            "check_nodes": check_nodes,
+            "var_nodes": var_nodes,
+            "edges": edges,
+            "width": width,
+            "height": height,
+            "view_box": f"0 0 {width} {height}",
+        }
+
+    # Typed accessors so rx.foreach / bindings get concrete types
+    @rx.var(cache=True)
+    def tanner_edges(self) -> list[dict]:
+        return self.tanner_graph_data["edges"]
+
+    @rx.var(cache=True)
+    def tanner_check_nodes(self) -> list[dict]:
+        return self.tanner_graph_data["check_nodes"]
+
+    @rx.var(cache=True)
+    def tanner_var_nodes(self) -> list[dict]:
+        return self.tanner_graph_data["var_nodes"]
+
+    @rx.var(cache=True)
+    def tanner_view_box(self) -> str:
+        return self.tanner_graph_data["view_box"]
+
+    @rx.var(cache=True)
+    def tanner_height(self) -> int:
+        return self.tanner_graph_data["height"]
+
     def _base_color(
         self,
         cell_id: str,
@@ -411,11 +590,11 @@ class AppState(rx.State):
             return "#fdba74"
         if is_parity:
             return "#60a5fa"
-        if cell_id in CHECKSUM:
+        if cell_id in self.checksum_cells:
             return "#fde047"
-        if cell_id in INDEX:
+        if cell_id in self.index_cells:
             return "#ef4444"
-        if cell_id in ORIENTATION:
+        if cell_id in self.orientation_cells:
             return "#d946ef"
         return "#22c55e"
 
@@ -436,6 +615,12 @@ class AppState(rx.State):
             self.selected_cell = cell_id
             self.selected_parity = ""
             self.mode = "reverse"
+
+    def select_check(self, cell_id: str):
+        """Select a Tanner-graph check node (parity or checksum) for coverage."""
+        self.selected_parity = cell_id
+        self.selected_cell = ""
+        self.mode = "parityCoverage"
 
     def toggle_cell(self, r: int, c: int):
         """Double-click handler: flip bit without recomputing parity."""
@@ -522,6 +707,10 @@ class AppState(rx.State):
         self.checksum_input = DEFAULT_CHECKSUM_INPUT
         self.relations = _DEFAULT_NORM_REL
         self.checksum_relations = _DEFAULT_NORM_CS
+        self.config_name = DEFAULT_CONFIG_NAME
+        self.checksum_cells = CONFIGS[DEFAULT_CONFIG_NAME]["checksum_cells"]
+        self.index_cells = CONFIGS[DEFAULT_CONFIG_NAME]["index_cells"]
+        self.orientation_cells = CONFIGS[DEFAULT_CONFIG_NAME]["orientation_cells"]
         self.grid = g
         self.original_bits = grid_to_bits(g)
         self.threshold_parity = 2
@@ -530,6 +719,42 @@ class AppState(rx.State):
         self.mode = "weights"
         self.selected_cell = ""
         self.selected_parity = ""
+        self.input_error_bits = ""
+        self.input_error_parity = ""
+        self.input_error_checksum = ""
+        self.grid_history = []
+        self.redo_stack = []
+
+    @rx.var(cache=True)
+    def config_options(self) -> list[dict]:
+        """Selector options: [{name, label}, ...] for the config dropdown."""
+        return [
+            {"name": name, "label": cfg["label"]}
+            for name, cfg in CONFIGS.items()
+        ]
+
+    def set_config(self, name: str):
+        """Switch to a named preset: load its relations, bitstring, and roles."""
+        cfg = CONFIGS.get(name)
+        if cfg is None:
+            return
+        g = build_grid_from(
+            cfg["bitstring"], cfg["checksum_relations"], cfg["relations"]
+        )
+        self.config_name = name
+        self.relations = normalize_relation(cfg["relations"])
+        self.checksum_relations = normalize_relation(cfg["checksum_relations"])
+        self.checksum_cells = cfg["checksum_cells"]
+        self.index_cells = cfg["index_cells"]
+        self.orientation_cells = cfg["orientation_cells"]
+        self.grid = g
+        self.bit_input = grid_to_bits(g)
+        self.rel_input = cfg["rel_input"]
+        self.checksum_input = cfg["checksum_input"]
+        self.original_bits = grid_to_bits(g)
+        self.selected_cell = ""
+        self.selected_parity = ""
+        self.mode = "weights"
         self.input_error_bits = ""
         self.input_error_parity = ""
         self.input_error_checksum = ""
@@ -588,6 +813,9 @@ class AppState(rx.State):
 
     def toggle_collapse_load_inputs(self):
         self.collapsed_load_inputs = not self.collapsed_load_inputs
+
+    def toggle_collapse_tanner(self):
+        self.collapsed_tanner = not self.collapsed_tanner
 
     def set_bit_input_value(self, value: str):
         self.bit_input = value.strip()

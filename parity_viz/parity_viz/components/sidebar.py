@@ -3,6 +3,7 @@
 import reflex as rx
 
 from ..state import AppState
+from .tanner_graph import tanner_graph_panel
 
 
 def _chevron(collapsed: rx.Var[bool]) -> rx.Component:
@@ -295,6 +296,27 @@ def load_inputs_panel() -> rx.Component:
         rx.cond(
             ~AppState.collapsed_load_inputs,
             rx.fragment(
+                # Config preset selector
+                rx.box(
+                    rx.text(
+                        "Configuration",
+                        font_size="12px",
+                        color="var(--text-secondary)",
+                        margin_bottom="4px",
+                    ),
+                    rx.el.select(
+                        rx.foreach(
+                            AppState.config_options,
+                            lambda opt: rx.el.option(
+                                opt["label"], value=opt["name"]
+                            ),
+                        ),
+                        value=AppState.config_name,
+                        on_change=AppState.set_config,
+                        width="100%",
+                    ),
+                    margin_bottom="12px",
+                ),
                 # Bitstring
                 rx.box(
                     rx.text(
@@ -405,6 +427,7 @@ def sidebar() -> rx.Component:
     """Right sidebar with all panels."""
     return rx.box(
         analysis_panel(),
+        tanner_graph_panel(),
         inspector_panel(),
         thresholds_panel(),
         load_inputs_panel(),

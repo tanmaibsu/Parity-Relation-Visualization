@@ -1,0 +1,20 @@
+services:
+  parity-viz:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: parity-viz
+    ports:
+      - "3000:3000"
+    environment:
+      - REFLEX_API_URL=http://localhost:3000
+      - REFLEX_VITE_ALLOWED_HOSTS=true
+    # Optional: cache .web/ build and bun binary between restarts
+    volumes:
+      - parity_viz_web:/app/.web
+      - reflex_bun:/root/.local/share/reflex/bun
+    restart: unless-stopped
+
+volumes:
+  parity_viz_web:
+  reflex_bun:

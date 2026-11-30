@@ -6,7 +6,9 @@ import re
 ROWS = 8
 COLS = 10
 
-# Role sets — used only in pure functions, not stored in state
+# Role sets for the default (24-parity) config. Kept as module-level constants
+# for backward compatibility; per-config role sets live in CONFIGS below and are
+# threaded through AppState so they can differ between presets.
 CHECKSUM = {"3,4", "3,5", "4,4", "4,5"}
 INDEX = {"7,8", "7,9"}
 ORIENTATION = {"1,0", "1,9", "6,0", "6,9"}
@@ -51,3 +53,98 @@ DEFAULT_BITSTRING = "11110111011111101001001011100011000001100000100001000010001
 
 DEFAULT_REL_INPUT = json.dumps(DEFAULT_RELATIONS, indent=2)
 DEFAULT_CHECKSUM_INPUT = json.dumps(DEFAULT_CHECKSUM_RELATIONS, indent=2)
+
+# ── 40-parity config (from tanmaibsu/2d_NAM_new_mapping) ──
+# 40 parity cells, each XOR of 4 data bits (lower code rate, denser coverage).
+PARITY_40_RELATIONS: dict = {
+    "[1,1]": [[0,0],[0,5],[3,4],[7,8]],
+    "[1,2]": [[0,7],[3,9],[3,3],[5,0]],
+    "[1,3]": [[0,3],[1,0],[4,4],[0,9]],
+    "[1,4]": [[0,3],[3,3],[4,9],[7,5]],
+    "[1,5]": [[0,6],[3,6],[4,0],[7,4]],
+    "[1,6]": [[0,0],[0,6],[1,9],[4,5]],
+    "[1,7]": [[0,2],[3,0],[3,6],[5,9]],
+    "[1,8]": [[0,4],[0,9],[3,5],[7,1]],
+    "[2,1]": [[0,1],[0,7],[3,0],[6,0]],
+    "[2,2]": [[0,6],[2,9],[7,0],[7,4]],
+    "[2,3]": [[1,9],[4,5],[7,1],[7,9]],
+    "[2,4]": [[0,8],[2,0],[6,9],[7,2]],
+    "[2,5]": [[0,1],[2,9],[6,0],[7,7]],
+    "[2,6]": [[1,0],[4,4],[7,0],[7,8]],
+    "[2,7]": [[0,3],[2,0],[7,5],[7,9]],
+    "[2,8]": [[0,2],[0,8],[3,9],[6,9]],
+    "[3,1]": [[3,5],[4,0],[4,6],[7,6]],
+    "[3,2]": [[0,4],[4,3],[5,0],[7,7]],
+    "[3,7]": [[0,5],[4,6],[5,9],[7,2]],
+    "[3,8]": [[3,4],[4,3],[4,9],[7,3]],
+    "[4,1]": [[0,6],[3,0],[3,6],[4,5]],
+    "[4,2]": [[0,7],[2,0],[3,3],[7,4]],
+    "[4,7]": [[0,2],[2,9],[3,6],[7,5]],
+    "[4,8]": [[0,3],[3,3],[3,9],[4,4]],
+    "[5,1]": [[1,0],[4,0],[7,1],[7,7]],
+    "[5,2]": [[0,0],[0,4],[5,9],[7,6]],
+    "[5,3]": [[0,1],[0,9],[3,5],[6,9]],
+    "[5,4]": [[0,2],[1,9],[5,0],[7,8]],
+    "[5,5]": [[0,7],[1,0],[5,9],[7,1]],
+    "[5,6]": [[0,0],[0,8],[3,4],[6,0]],
+    "[5,7]": [[0,5],[0,9],[5,0],[7,3]],
+    "[5,8]": [[1,9],[4,9],[7,2],[7,8]],
+    "[6,1]": [[0,8],[4,4],[7,0],[7,5]],
+    "[6,2]": [[2,0],[4,3],[4,9],[7,7]],
+    "[6,3]": [[3,4],[6,0],[7,3],[7,9]],
+    "[6,4]": [[0,5],[3,9],[4,3],[7,3]],
+    "[6,5]": [[0,4],[3,0],[4,6],[7,6]],
+    "[6,6]": [[3,5],[6,9],[7,0],[7,6]],
+    "[6,7]": [[2,9],[4,0],[4,6],[7,2]],
+    "[6,8]": [[0,1],[4,5],[7,4],[7,9]],
+}
+
+# Checksum relations for the 40-parity config (9 inputs each).
+PARITY_40_CHECKSUM_RELATIONS: dict = {
+    "[3,4]": [[0,0],[0,1],[0,2],[0,3],[0,4],[1,0],[2,0],[3,0],[3,3]],
+    "[3,5]": [[0,5],[0,6],[0,7],[0,8],[0,9],[1,9],[2,9],[3,9],[3,6]],
+    "[4,4]": [[4,0],[5,0],[6,0],[7,0],[7,1],[7,2],[7,3],[7,4],[4,3]],
+    "[4,5]": [[7,5],[7,6],[7,7],[7,8],[7,9],[6,9],[5,9],[4,9],[4,6]],
+}
+
+# Self-consistent default: arbitrary data seed with orientation cells set to
+# 1,1,1,0 and checksum + parity recomputed (matches the encoder's output).
+PARITY_40_BITSTRING = "11110111011111001101000111011011100101000000000111000111010110000111000011100110"
+
+PARITY_40_REL_INPUT = json.dumps(PARITY_40_RELATIONS, indent=2)
+PARITY_40_CHECKSUM_INPUT = json.dumps(PARITY_40_CHECKSUM_RELATIONS, indent=2)
+
+# ── Config registry ──
+# Each preset bundles its relations, bitstring, and role-cell sets. Role sets are
+# "r,c" id strings so they can be stored directly in AppState (list form).
+CONFIGS: dict[str, dict] = {
+    "config-24": {
+        "label": "24 parity (12-coverage)",
+        "relations": DEFAULT_RELATIONS,
+        "checksum_relations": DEFAULT_CHECKSUM_RELATIONS,
+        "bitstring": DEFAULT_BITSTRING,
+        "rel_input": DEFAULT_REL_INPUT,
+        "checksum_input": DEFAULT_CHECKSUM_INPUT,
+        "checksum_cells": ["3,4", "3,5", "4,4", "4,5"],
+        "index_cells": ["7,8", "7,9"],
+        "orientation_cells": ["1,0", "1,9", "6,0", "6,9"],
+    },
+    "config-40": {
+        "label": "40 parity (4-coverage)",
+        "relations": PARITY_40_RELATIONS,
+        "checksum_relations": PARITY_40_CHECKSUM_RELATIONS,
+        "bitstring": PARITY_40_BITSTRING,
+        "rel_input": PARITY_40_REL_INPUT,
+        "checksum_input": PARITY_40_CHECKSUM_INPUT,
+        "checksum_cells": ["3,4", "3,5", "4,4", "4,5"],
+        "index_cells": ["2,0", "3,0", "4,0"],
+        "orientation_cells": ["1,0", "1,9", "6,0", "6,9"],
+    },
+}
+
+DEFAULT_CONFIG_NAME = "config-24"
+
+# Options list for the sidebar selector: [(name, label), ...]
+CONFIG_OPTIONS: list[tuple[str, str]] = [
+    (name, cfg["label"]) for name, cfg in CONFIGS.items()
+]

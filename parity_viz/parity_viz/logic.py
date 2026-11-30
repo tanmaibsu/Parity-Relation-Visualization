@@ -346,6 +346,21 @@ def get_matrix_weight_advanced2(
     }
 
 
+def build_grid_from(
+    bitstring: str,
+    checksum_relations: dict,
+    parity_relations: dict,
+) -> list[list[int]]:
+    """Build a grid from a bitstring and recompute checksum + parity for a config.
+
+    Accepts raw (unnormalized) relation maps; normalizes internally.
+    """
+    g = bits_to_grid_80(bitstring)
+    g = apply_relation_xor(g, normalize_relation(checksum_relations))
+    g = apply_relation_xor(g, normalize_relation(parity_relations))
+    return g
+
+
 def build_default_grid() -> list[list[int]]:
     """Build the initial grid from the default bitstring and recompute checksum + parity."""
     from .constants import (
@@ -354,9 +369,6 @@ def build_default_grid() -> list[list[int]]:
         DEFAULT_RELATIONS,
     )
 
-    g = bits_to_grid_80(DEFAULT_BITSTRING)
-    norm_checksum = normalize_relation(DEFAULT_CHECKSUM_RELATIONS)
-    norm_parity = normalize_relation(DEFAULT_RELATIONS)
-    g = apply_relation_xor(g, norm_checksum)
-    g = apply_relation_xor(g, norm_parity)
-    return g
+    return build_grid_from(
+        DEFAULT_BITSTRING, DEFAULT_CHECKSUM_RELATIONS, DEFAULT_RELATIONS
+    )
