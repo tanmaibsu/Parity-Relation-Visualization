@@ -59,11 +59,6 @@ class AppState(rx.State):
     index_cells: list[str] = CONFIGS[DEFAULT_CONFIG_NAME]["index_cells"]
     orientation_cells: list[str] = CONFIGS[DEFAULT_CONFIG_NAME]["orientation_cells"]
 
-    # Thresholds
-    threshold_parity: int = 2
-    threshold_data: int = 2
-    false_positive: int = 0
-
     # View state
     mode: str = "weights"
     selected_cell: str = ""
@@ -91,7 +86,6 @@ class AppState(rx.State):
     # Collapsible sidebar sections
     collapsed_analysis: bool = False
     collapsed_inspector: bool = False
-    collapsed_thresholds: bool = False
     collapsed_load_inputs: bool = False
     collapsed_tanner: bool = True
 
@@ -106,9 +100,9 @@ class AppState(rx.State):
             grid=self.grid,
             parity_relations=self.relations,
             checksum_relations=self.checksum_relations,
-            threshold_parity=self.threshold_parity,
-            threshold_data=self.threshold_data,
-            false_positive=self.false_positive,
+            threshold_parity=2,
+            threshold_data=2,
+            false_positive=0,
         )
 
     @rx.var(cache=True)
@@ -156,15 +150,6 @@ class AppState(rx.State):
             a.get("checksum_errors", [])
         )
 
-    # Analysis metric accessors for the sidebar (avoids untyped dict access in templates)
-    @rx.var(cache=True)
-    def normalized_weight_str(self) -> str:
-        return f"{self.analysis.get('normalized_weight', 0):.3f}"
-
-    @rx.var(cache=True)
-    def raw_matrix_weight(self) -> int:
-        return self.analysis.get("raw_matrix_weight", 0)
-
     @rx.var(cache=True)
     def parity_correct_count(self) -> int:
         return len(self.analysis.get("parity_correct", []))
@@ -176,18 +161,6 @@ class AppState(rx.State):
     @rx.var(cache=True)
     def checksum_errors_count(self) -> int:
         return len(self.analysis.get("checksum_errors", []))
-
-    @rx.var(cache=True)
-    def probable_data_errors_count(self) -> int:
-        return len(self.analysis.get("probable_data_errors", []))
-
-    @rx.var(cache=True)
-    def probable_parity_error_count(self) -> int:
-        return len(self.analysis.get("probable_parity_error", []))
-
-    @rx.var(cache=True)
-    def probable_error_cells_count(self) -> int:
-        return len(self.analysis.get("probable_error_cells", []))
 
     @rx.var
     def selected_parity_relations_list(self) -> list[str]:
@@ -223,48 +196,21 @@ class AppState(rx.State):
         stored = int(self.grid[pr][pc])
         return {"covered": covered, "xor": xor, "stored": stored, "ok": xor == stored}
 
-    @rx.var
-    def selected_weight(self) -> int:
-        if not self.selected_cell:
-            return 0
-        return self.analysis.get("cell_weights", {}).get(self.selected_cell, 0)
-
-    @rx.var(cache=True)
-    def flip_priority(self) -> dict[str, int]:
-        weights = self.analysis.get("cell_weights", {})
-        entries = [(k, v) for k, v in weights.items() if v > 0]
-        entries.sort(key=lambda x: -x[1])
-        result: dict[str, int] = {}
-        rank = 1
-        for i, (k, v) in enumerate(entries):
-            if i > 0 and v < entries[i - 1][1]:
-                rank += 1
-            result[k] = rank
-        return result
-
     @rx.var(cache=True)
     def covered_cells_data(self) -> list[dict]:
         """Precomputed data for covered cells in inspector."""
         result: list[dict] = []
         for cid in self.covered_by_selected_parity:
             r, c = parse_id(cid)
-            w = self.analysis.get("cell_weights", {}).get(cid, 0)
-            result.append(
-                {"id": cid, "bit": self.grid[r][c], "weight": w}
-            )
+            result.append({"id": cid, "bit": self.grid[r][c]})
         return result
 
     @rx.var(cache=True)
     def cell_render_data(self) -> list[dict]:
         """Precompute all 80 cells' display properties for rx.foreach."""
-        a = self.analysis
-        cell_weights = a.get("cell_weights", {})
-        probable_errors = a.get("probable_error_cells", [])
-        probable_errors_set = set(probable_errors)
         parity_set = set(self.parity_ids)
         covered_set = set(self.covered_by_selected_parity)
         diff_set = set(self.diff_cells_list)
-        fp = self.flip_priority
         sel_par_rels = set(self.selected_parity_relations_list)
         sel_cs_rels = set(self.selected_checksum_relations_list)
 
@@ -277,28 +223,22 @@ class AppState(rx.State):
                     cell_id == self.selected_cell
                     or cell_id == self.selected_parity
                 )
-                weight = cell_weights.get(cell_id, 0)
                 is_diff = cell_id in diff_set
 
-                # Compute background color
                 bg_color = self._base_color(
                     cell_id,
                     is_parity,
                     parity_set,
                     covered_set,
-                    probable_errors_set,
-                    cell_weights,
                     sel_par_rels,
                     sel_cs_rels,
                 )
 
-                # Text color
                 if is_selected:
                     text_color = "#111827" if self.dark_mode else "#fff"
                 else:
                     text_color = "var(--cell-text)"
 
-                # Border
                 if is_selected:
                     border = (
                         "2px solid #e2e8f0"
@@ -308,44 +248,16 @@ class AppState(rx.State):
                 else:
                     border = "1px solid var(--cell-border)"
 
-                # Box shadow
                 if is_selected:
                     shadow = (
                         "0 0 0 3px rgba(226,232,240,.25)"
                         if self.dark_mode
                         else "0 0 0 3px rgba(30,41,59,.25)"
                     )
-                elif (
-                    self.mode == "parityCoverage"
-                    and cell_id in covered_set
-                ):
+                elif self.mode == "parityCoverage" and cell_id in covered_set:
                     shadow = "inset 0 0 0 3px rgba(0,0,0,.55)"
                 else:
                     shadow = "0 1px 2px rgba(0,0,0,.07)"
-
-                # Should show weight
-                if self.mode == "parityCoverage":
-                    show_weight = (
-                        cell_id == self.selected_parity
-                        or cell_id in covered_set
-                    )
-                else:
-                    show_weight = True
-
-                flip_rank = fp.get(cell_id, 0)
-
-                # Weight badge background
-                if (
-                    self.mode == "parityCoverage"
-                    and cell_id in covered_set
-                ):
-                    weight_badge_bg = "rgba(255,255,255,.75)"
-                else:
-                    weight_badge_bg = "transparent"
-
-                # Precompute badge visibility booleans
-                show_flip_badge = show_weight and weight > 0 and flip_rank > 0
-                show_weight_badge = show_weight and weight > 0
 
                 cells.append(
                     {
@@ -360,13 +272,6 @@ class AppState(rx.State):
                         "box_shadow": shadow,
                         "is_selected": is_selected,
                         "is_diff": is_diff,
-                        "weight": weight,
-                        "weight_str": str(weight),
-                        "flip_rank": flip_rank,
-                        "flip_rank_str": str(flip_rank),
-                        "show_flip_badge": show_flip_badge,
-                        "show_weight_badge": show_weight_badge,
-                        "weight_badge_bg": weight_badge_bg,
                         "is_parity": is_parity,
                     }
                 )
@@ -556,8 +461,6 @@ class AppState(rx.State):
         is_parity: bool,
         parity_set: set,
         covered_set: set,
-        probable_errors_set: set,
-        cell_weights: dict,
         sel_par_rels: set,
         sel_cs_rels: set,
     ) -> str:
@@ -582,12 +485,6 @@ class AppState(rx.State):
 
         if is_selected_cell:
             return "#e2e8f0" if self.dark_mode else "#111827"
-        if cell_id in probable_errors_set:
-            return "#fb7185"
-        if cell_weights.get(cell_id, 0) >= 4:
-            return "#f97316"
-        if cell_weights.get(cell_id, 0) >= 2:
-            return "#fdba74"
         if is_parity:
             return "#60a5fa"
         if cell_id in self.checksum_cells:
@@ -713,9 +610,6 @@ class AppState(rx.State):
         self.orientation_cells = CONFIGS[DEFAULT_CONFIG_NAME]["orientation_cells"]
         self.grid = g
         self.original_bits = grid_to_bits(g)
-        self.threshold_parity = 2
-        self.threshold_data = 2
-        self.false_positive = 0
         self.mode = "weights"
         self.selected_cell = ""
         self.selected_parity = ""
@@ -770,21 +664,10 @@ class AppState(rx.State):
         data = {
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "bitstring": grid_to_bits(self.grid),
-            "thresholds": {
-                "threshold_parity": self.threshold_parity,
-                "threshold_data": self.threshold_data,
-                "false_positive": self.false_positive,
-            },
             "analysis": {
-                "normalized_weight": a.get("normalized_weight", 0),
-                "raw_matrix_weight": a.get("raw_matrix_weight", 0),
                 "parity_correct": a.get("parity_correct", []),
                 "parity_incorrect": a.get("parity_incorrect", []),
                 "checksum_errors": a.get("checksum_errors", []),
-                "probable_data_errors": a.get("probable_data_errors", []),
-                "probable_parity_error": a.get("probable_parity_error", []),
-                "probable_error_cells": a.get("probable_error_cells", []),
-                "cell_weights": a.get("cell_weights", {}),
             },
         }
         json_str = json.dumps(data, indent=2)
@@ -808,9 +691,6 @@ class AppState(rx.State):
     def toggle_collapse_inspector(self):
         self.collapsed_inspector = not self.collapsed_inspector
 
-    def toggle_collapse_thresholds(self):
-        self.collapsed_thresholds = not self.collapsed_thresholds
-
     def toggle_collapse_load_inputs(self):
         self.collapsed_load_inputs = not self.collapsed_load_inputs
 
@@ -825,24 +705,6 @@ class AppState(rx.State):
 
     def set_checksum_input_value(self, value: str):
         self.checksum_input = value
-
-    def set_threshold_parity_value(self, value: float):
-        try:
-            self.threshold_parity = int(value)
-        except (ValueError, TypeError):
-            pass
-
-    def set_threshold_data_value(self, value: float):
-        try:
-            self.threshold_data = int(value)
-        except (ValueError, TypeError):
-            pass
-
-    def set_false_positive_value(self, value: float):
-        try:
-            self.false_positive = int(value)
-        except (ValueError, TypeError):
-            pass
 
     def handle_escape(self):
         self.show_shortcuts = False
